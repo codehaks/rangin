@@ -54,6 +54,7 @@ header{grid-column:1/4;display:flex;align-items:center;gap:6px;padding:0 12px;
 #stage{grid-row:2/3;grid-column:1/2;position:relative;overflow:hidden;touch-action:none;cursor:none;
   background:radial-gradient(circle at 1px 1px,#ecdcc6 1.2px,transparent 1.3px) 0 0/22px 22px}
 #stage.fill{cursor:crosshair}#stage.place{cursor:copy}#stage.movetool{cursor:default}#stage.pan{cursor:grab}
+#stage.offpage{cursor:grab!important}#stage.panning{cursor:grabbing!important}
 #board{position:absolute;left:0;top:0;transform-origin:0 0;box-shadow:0 6px 30px rgba(80,50,20,.18);border-radius:6px;background:#fff}
 #board canvas{position:absolute;left:0;top:0}
 /* page-size handles just outside the right edge, bottom edge and corner (like Paint) */
@@ -1880,7 +1881,7 @@ function drawOverlay() {
     P.forEach((q, i) => { octx.beginPath(); octx.arc(q.x, q.y, (i ? 5 : 9) / z, 0, TAU); octx.fill(); });
     octx.restore();
   }
-  if (!mouse.in || panning) return;
+  if (!mouse.in || panning || mouse.off) return;
   if (S.tool === 'pixel') {                           // show the square the click will colour
     const G = gridSize(), cx = Math.floor(mouse.x / G) * G, cy = Math.floor(mouse.y / G) * G;
     const box = x => { octx.lineWidth = 3 / z; octx.strokeStyle = '#fff'; octx.strokeRect(x, cy, G, G); octx.lineWidth = 1.5 / z; octx.strokeStyle = '#3b2f4a'; octx.strokeRect(x, cy, G, G); };
@@ -1938,7 +1939,8 @@ stage.addEventListener('pointerdown', e => {
   if (e.button === 2) return;
   stage.setPointerCapture(e.pointerId);
   mouse.sx = e.clientX; mouse.sy = e.clientY;
-  if (e.button === 1 || spaceDown) { e.preventDefault(); panning = { x: e.clientX, y: e.clientY, px: S.panX, py: S.panY }; ovDirty = true; return; }
+  const startPan = () => { panning = { x: e.clientX, y: e.clientY, px: S.panX, py: S.panY }; stage.classList.add('panning'); ovDirty = true; };
+  if (e.button === 1 || spaceDown) { e.preventDefault(); startPan(); return; }
   if (e.button !== 0) return;
   const p = toCanvas(e); mouse.x = p.x; mouse.y = p.y;
   if (textEdit) { commitText(); return; }                   // a click outside the text box finishes the words
@@ -1948,6 +1950,7 @@ stage.addEventListener('pointerdown', e => {
     const h = selObj() && isObjTool(S.tool) && hitHandle(p);
     if (!h) {
       polyDraft = null; selDraft = null; select(null); ovDirty = true;
+      startPan();                                          // dragging the empty space around the paper moves the page
       return;
     }
   }
@@ -1984,6 +1987,10 @@ stage.addEventListener('pointermove', e => {
   mouse.in = true;
   if (panning) { S.panX = panning.px + e.clientX - panning.x; S.panY = panning.py + e.clientY - panning.y; applyView(); return; }
   const p = toCanvas(e); mouse.x = p.x; mouse.y = p.y; ovDirty = true;
+  // off the paper with nothing going on: show a hand, since a drag there moves the page
+  mouse.off = !stroke && !selDraft && !place && !drag && (p.x < 0 || p.y < 0 || p.x > W || p.y > H)
+    && !(selObj() && isObjTool(S.tool) && hitHandle(p));
+  stage.classList.toggle('offpage', mouse.off);
   if (stroke) {
     const now = performance.now();
     if (Math.hypot(e.clientX - stroke.still.x, e.clientY - stroke.still.y) > 3) {
@@ -2004,7 +2011,7 @@ stage.addEventListener('pointermove', e => {
   }
 });
 function pointerEnd() {
-  if (panning) { panning = null; ovDirty = true; return; }
+  if (panning) { panning = null; stage.classList.remove('panning'); ovDirty = true; return; }
   if (stroke) endStroke();
   if (selDraft) { const d = selDraft; selDraft = null; liftSelection(d); }
   if (place) endPlace();
@@ -2028,7 +2035,10 @@ stage.addEventListener('wheel', e => {
   zoomBy(Math.exp(-e.deltaY * .0015), mx, my);
 }, { passive: false });
 $('zOut').onclick = () => zoomBy(1 / 1.25); $('zIn').onclick = () => zoomBy(1.25);
-$('zPct').onclick = () => zoomBy(1 / S.zoom);                 // back to actual size
+$('zPct').onclick = () => {                                  // back to actual size, page in the middle
+  const r = stage.getBoundingClientRect();
+  S.zoom = 1; S.panX = Math.round((r.width - W) / 2); S.panY = Math.round((r.height - H) / 2); applyView(); objDirty = true;
+};
 
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
